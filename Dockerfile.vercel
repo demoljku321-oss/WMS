@@ -1,0 +1,69 @@
+
+# Frontend Build
+FROM node:22-alpine AS frontend
+
+WORKDIR /app
+
+COPY package.json ./
+RUN npm install
+
+COPY . .
+RUN npm run build
+
+
+# Composer Dependencies
+FROM composer:2 AS vendor
+
+WORKDIR /app
+
+COPY composer.json composer.lock ./
+
+RUN composer install \
+    --no-dev \
+    --no-interaction \
+    --prefer-dist \
+    --no-progress \
+    --no-scripts
+
+COPY . .
+
+RUN composer dump-autoload --no-dev --optimize --no-scripts
+
+RUN php artisan package:discover --ansi
+
+
+# Laravel Production Server
+FROM dunglas/frankenphp:1-php8.3-alpine
+
+RUN install-php-extensions \
+    pdo_mysql \
+    mbstring \
+    bcmath \
+    intl \
+    zip \
+    opcache \
+    pcntl
+
+WORKDIR /app
+
+COPY --from=vendor /app /app
+
+COPY --from=frontend /app/public/build /app/public/build
+
+COPY Caddyfile /etc/caddy/Caddyfile
+
+RUN mkdir -p \
+    storage/framework/cache \
+    storage/framework/sessions \
+    storage/framework/views \
+    storage/logs \
+    bootstrap/cache \
+    && chown -R www-data:www-data storage bootstrap/cache
+
+ENV APP_ENV=production
+ENV APP_DEBUG=false
+ENV LOG_CHANNEL=stderr
+
+EXPOSE 80
+
+CMD ["frankenphp", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
